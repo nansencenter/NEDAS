@@ -73,7 +73,8 @@ class Grid1D:
     @classmethod
     def random_grid(cls, xstart, xend, npoints, **kwargs):
         self = cls.__new__(cls)
-        x = np.random.uniform(0, 1, npoints) * (xend - xstart) + xstart
+        rng = kwargs.pop('rng', None) or np.random.default_rng()
+        x = rng.uniform(0, 1, npoints) * (xend - xstart) + xstart
         self.__init__(x, bounds=[xstart, xend], regular=False, **kwargs)
         return self
 

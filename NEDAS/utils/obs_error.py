@@ -44,10 +44,12 @@ def _check(err) -> None:
         raise ValueError(f"lognormal error 'floor' must be >= 0, got {err.floor}")
 
 
-def perturb_obs(truth: np.ndarray, err) -> np.ndarray:
-    """The truth-evaluated observation values with this error model's noise added."""
+def perturb_obs(truth: np.ndarray, err, rng=None) -> np.ndarray:
+    """The truth-evaluated observation values with this error model's noise added, drawn from
+    rng (a numpy RandomState or Generator; numpy's global RNG if None)."""
     _check(err)
-    noise = np.random.normal(0, 1, truth.shape)
+    rng = np.random if rng is None else rng
+    noise = rng.normal(0, 1, truth.shape)
     if err.type == 'normal':
         return truth + noise * err.std
     if err.type == 'truncated_normal':
@@ -56,7 +58,7 @@ def perturb_obs(truth: np.ndarray, err) -> np.ndarray:
         obs = truth + noise * err.std
         redraw = obs < err.lower_bound
         while redraw.any():
-            obs[redraw] = truth[redraw] + np.random.normal(0, 1, redraw.sum()) * err.std
+            obs[redraw] = truth[redraw] + rng.normal(0, 1, redraw.sum()) * err.std
             redraw = obs < err.lower_bound
         return obs
     return np.maximum(truth, err.floor) * np.exp(noise * err.std)

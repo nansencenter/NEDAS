@@ -3,7 +3,7 @@ from functools import lru_cache
 from NEDAS.utils.spatial_operation import gradx, grady
 from NEDAS.utils.fft_lib import fft2, ifft2, get_wn
 
-def random_field_gaussian(nx, ny, amp, hcorr):
+def random_field_gaussian(nx, ny, amp, hcorr, rng=None):
     """
     Random field with a Gaussian spectrum.
 
@@ -22,7 +22,7 @@ def random_field_gaussian(nx, ny, amp, hcorr):
     sig_out = get_sig_in_gaussian(nx, ny, hcorr)
 
     # draw random phase from a white noise field
-    ph = fft2(np.random.normal(0, 1, fld.shape))
+    ph = fft2((np.random if rng is None else rng).normal(0, 1, fld.shape))
 
     # scaling factor to get the right amplitude
     norm2 = np.sum(gaussian(k2d, sig_out)**2) / (nx*ny)
@@ -61,7 +61,7 @@ def get_sig_in_gaussian(nx, ny, hcorr):
     # print(sig_out, func2d(sig_out))
     return sig_out
 
-def random_field_powerlaw(nx, ny, amp, pwrlaw):
+def random_field_powerlaw(nx, ny, amp, pwrlaw, rng=None):
     fld = np.zeros((ny, nx))
     kx, ky = get_wn(fld)
     k2d = np.hypot(kx, ky)
@@ -69,7 +69,7 @@ def random_field_powerlaw(nx, ny, amp, pwrlaw):
     k2d[np.where(k2d==0.0)] = 1e-10  # avoid singularity, set wn-0 to small value
 
     # draw random phase from a white noise field
-    ph = fft2(np.random.normal(0, 1, fld.shape))
+    ph = fft2((np.random if rng is None else rng).normal(0, 1, fld.shape))
 
     # assemble random field given amplitude from power spectrum, and random phase ph
     norm = 2 * np.pi * k2d
@@ -77,7 +77,7 @@ def random_field_powerlaw(nx, ny, amp, pwrlaw):
     amp_[np.where(k2d==1e-10)] = 0.0 # zero amp for wn-0
     return np.real(ifft2(amp_ * ph))
 
-def random_displacement(grid, mask, amp, hcorr):
+def random_displacement(grid, mask, amp, hcorr, rng=None):
     # prototype: generate a random wavenumber-1 displacement for the whole domain
     from scipy.ndimage import distance_transform_edt, gaussian_filter  # lazy: scipy.ndimage import is slow on Lustre-hosted envs, only pay it if this function is called
 
@@ -103,7 +103,7 @@ def random_displacement(grid, mask, amp, hcorr):
     dist[mask] = 0
 
     # the displacement vector field from a random streamfunction
-    psi = random_field_gaussian(grid.nx, grid.ny, 1, hcorr)
+    psi = random_field_gaussian(grid.nx, grid.ny, 1, hcorr, rng)
 
     du, dv = -grady(psi, 1, grid.cyclic_dim), gradx(psi, 1, grid.cyclic_dim)
     norm = np.hypot(du, dv).max()

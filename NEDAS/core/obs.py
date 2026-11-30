@@ -399,8 +399,8 @@ class Obs:
 
                     # perturb with obs err (normal or lognormal, see utils/obs_error.py)
                     # seed by (time, obs_rec_id) so noise is reproducible across cases/cycles
-                    np.random.seed((int(obs_rec.time.timestamp()) + obs_rec_id) % (2**32 - 1))
-                    seq['obs'] = perturb_obs(seq['obs'], obs_rec.err)
+                    rng = np.random.RandomState((int(obs_rec.time.timestamp()) + obs_rec_id) % (2**32 - 1))
+                    seq['obs'] = perturb_obs(seq['obs'], obs_rec.err, rng)
 
                     c._synthetic_obs_cache[obs_rec_id] = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in seq.items()}
                 else:
@@ -578,7 +578,8 @@ class Obs:
                 i[owner_pid] += len(v_list) * nvalid
 
         if getattr(c, 'shuffle_obs', False):
-            np.random.shuffle(obs_list)  # randomize the order of obs (this is optional)
+            # randomize the order of obs (optional), reproducibly per cycle
+            np.random.RandomState((int(c.time.timestamp()) + (c.config.seed or 0)) % (2**32 - 1)).shuffle(obs_list)
 
         return obs_list
 

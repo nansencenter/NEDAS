@@ -205,11 +205,12 @@ class Grid:
         Returns:
             IrregularGrid: A Grid object representing the randomly positioned grid.
         """
+        rng = kwargs.pop('rng', None) or np.random.default_rng()
         points = []
         ntry = 0
         while len(points) < npoints:
-            xp = np.random.uniform(0, 1) * (xend - xstart) + xstart
-            yp = np.random.uniform(0, 1) * (yend - ystart) + ystart
+            xp = rng.uniform(0, 1) * (xend - xstart) + xstart
+            yp = rng.uniform(0, 1) * (yend - ystart) + ystart
             if min_dist is not None:
                 near = [p for p in points if abs(p[0]-xp) <= min_dist and abs(p[1]-yp) <= min_dist]
                 ntry += 1
