@@ -1,5 +1,6 @@
 import numpy as np
 from NEDAS.core import Context, Inflation
+from NEDAS.assim_tools.assimilators.QCEF import probit
 
 class RTPSInflation(Inflation):
     """Relaxation To Prior Spread (Whitaker & Hamill 2012, MWR; also compared against RTPP in
@@ -93,14 +94,64 @@ class RTPSInflation(Inflation):
         coef = self.coef
         c.log_event(f"relaxing to prior ensemble spread (once, full recombined state), coef={coef:.4f}")
 
+        transformed = self._transformed_fields(c)
         self._init_current_file_locks(c)
         for rec_id in c.state.rec_list[c.pid_rec]:
             prior_flds, prior_mean = self._read_prior_field(c, rec_id)
             post_flds, post_mean = self._read_current_field(c, rec_id)
-            prior_std = np.sqrt(self._field_variance(c, prior_flds, prior_mean))
-            post_std = np.sqrt(self._field_variance(c, post_flds, post_mean))
-            factor = self._rtps_factor(prior_std, post_std, coef)
-            new_flds = {mem_id: post_mean + factor * (fld - post_mean) for mem_id, fld in post_flds.items()}
+            if rec_id in transformed:
+                new_flds = self._relax_transformed(c, prior_flds, post_flds, transformed[rec_id], coef)
+            else:
+                prior_std = np.sqrt(self._field_variance(c, prior_flds, prior_mean))
+                post_std = np.sqrt(self._field_variance(c, post_flds, post_mean))
+                factor = self._rtps_factor(prior_std, post_std, coef)
+                new_flds = {mem_id: post_mean + factor * (fld - post_mean) for mem_id, fld in post_flds.items()}
             self._write_current_field(c, rec_id, new_flds)
         c.comm.Barrier()
         self._cleanup_current_file_locks(c)
+
+    @staticmethod
+    def _transformed_fields(c: Context) -> dict:
+        """{rec_id: [(component, transform options)]} for the fields the assimilator maps to a
+        transformed space (QCEF bounded variables), from its inflation_transform hook"""
+        tf = getattr(c.assimilator, 'inflation_transform', None)
+        out = {}
+        for rec_id, rec in c.state.info.fields.items():
+            for v in ((0, 1) if rec.is_vector else (None,)):
+                opt = tf(rec.name, v) if tf else None
+                if opt:
+                    out.setdefault(rec_id, []).append((v, opt))
+        return out
+
+    def _relax_transformed(self, c: Context, prior_flds: dict, post_flds: dict, comps: list, coef: float) -> dict:
+        """RTPS in the transformed space (NEDAS#33): relaxing the plain values of a bounded variable
+        pushes members past the bound. Each point's transform is fitted to the prior ensemble, as
+        in the QCEF update, and maps both ensembles; the spread is relaxed there and mapped back,
+        so the members stay inside the bound. The fit needs the whole ensemble at each point, so
+        each rank gathers every member of this record (one 2D field per member)."""
+        xb_all, xa_all = {}, {}
+        for d in c.comm_mem.allgather(prior_flds):
+            xb_all.update(d)
+        for d in c.comm_mem.allgather(post_flds):
+            xa_all.update(d)
+        new_flds = {mem_id: fld.copy() for mem_id, fld in post_flds.items()}
+        for v, opt in comps:
+            def part(fld):
+                return fld if v is None else fld[v]
+            shape = part(next(iter(post_flds.values()))).shape
+            xb = np.array([part(xb_all[m]).ravel() for m in range(c.nens)]).T   # (npoint, nens)
+            xa = np.array([part(xa_all[m]).ravel() for m in range(c.nens)]).T
+            ok = np.isfinite(xb).all(axis=1) & np.isfinite(xa).all(axis=1)
+            new = xa.copy()
+            zb, p = probit.to_probit(xb[ok], opt['dist'], opt['bounded_below'], opt['bounded_above'],
+                                     float(opt['lower_bound']), float(opt['upper_bound']))
+            za = probit.probit_given(xa[ok], p)
+            mean_a = za.mean(axis=1, keepdims=True)
+            factor = self._rtps_factor(zb.std(axis=1, ddof=1), za.std(axis=1, ddof=1), coef)
+            relaxed = probit.from_probit(mean_a + factor[:, None] * (za - mean_a), p)
+            keep = ~p['ok'] | ~np.isfinite(relaxed).all(axis=1)   # untransformable rows: as analysed
+            relaxed[keep] = xa[ok][keep]
+            new[ok] = relaxed
+            for mem_id in new_flds:
+                part(new_flds[mem_id])[...] = new[:, mem_id].reshape(shape)
+        return new_flds

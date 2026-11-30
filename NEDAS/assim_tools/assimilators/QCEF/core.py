@@ -42,6 +42,11 @@ class QCEFAssimilator(SerialAssimilator):
             raise NotImplementedError(f"QCEF: filter_kind {opt['filter_kind']} (one of {FILTER_KINDS})")
         return opt
 
+    def inflation_transform(self, name: str, v) -> dict | None:
+        """Bounded variables: relaxing the plain values would push members past the bound (NEDAS#33)"""
+        opt = self.option(name, -1 if v is None else v)
+        return opt if opt['bounded_below'] or opt['bounded_above'] else None
+
     @staticmethod
     def bounds(opt: dict) -> tuple:
         return opt['bounded_below'], opt['bounded_above'], float(opt['lower_bound']), float(opt['upper_bound'])
