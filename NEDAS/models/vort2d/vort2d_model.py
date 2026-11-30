@@ -1,5 +1,6 @@
 import os
 import numpy as np
+from NEDAS.utils.rng import task_rng
 from NEDAS.grid import RegularGrid
 from NEDAS.utils.conversion import dt1h
 from NEDAS.utils.netcdf_lib import nc_read_var, nc_write_var
@@ -86,10 +87,10 @@ class Vort2DModel(Model[RegularGrid]):
     def z_coords(self, **kwargs):
         return np.zeros(self.grid.x.shape)
 
-    def generate_initial_condition(self, loc_sprd=None):
+    def generate_initial_condition(self, loc_sprd=None, rng=None):
         if loc_sprd is None:
             loc_sprd = self.loc_sprd
-        state = initial_condition(self.grid, self.Vmax, self.Rmw, self.Vbg, self.Vslope, loc_sprd)
+        state = initial_condition(self.grid, self.Vmax, self.Rmw, self.Vbg, self.Vslope, loc_sprd, rng)
         return state
 
     def preprocess(self, **kwargs):
@@ -152,7 +153,8 @@ class Vort2DModel(Model[RegularGrid]):
             if t == self.c.config.time_start:
                 # for the truth, place the vortex in the center of the domain,
                 # setting loc_sprd to 0
-                state = self.generate_initial_condition(loc_sprd=0)
+                # truth and members draw disjoint streams: key 0 for the truth, member+1 below
+                state = self.generate_initial_condition(loc_sprd=0, rng=task_rng(self.c.config.seed, 0))
                 if debug:
                     print(f"generating initial condition {self.filename(**opts)}")
                 self.write_var(state, **opts)
@@ -178,5 +180,5 @@ class Vort2DModel(Model[RegularGrid]):
         if debug:
             print(f"generating initial condition for member {kwargs['member']+1}, output to {self.filename(**opts)}")
 
-        state = self.generate_initial_condition()
+        state = self.generate_initial_condition(rng=task_rng(self.c.config.seed, kwargs['member'] + 1))
         self.write_var(state, **opts)

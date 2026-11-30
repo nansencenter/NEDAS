@@ -80,11 +80,11 @@ class Vort3DObs(SyntheticObs):
     # a new count each cycle (see _draw_count)
 
     @staticmethod
-    def _draw_count(n):
+    def _draw_count(rs, n):
         """Obs count for this cycle: an int is fixed; [min, max] draws uniformly (inclusive) from
         the cycle-time-seeded RNG, so the count varies in time but is identical across schemes."""
         if isinstance(n, (list, tuple)):
-            return int(np.random.randint(n[0], n[1] + 1))
+            return int(rs.randint(n[0], n[1] + 1))
         return n
 
     def __init__(self, **kwargs):
@@ -154,13 +154,13 @@ class Vort3DObs(SyntheticObs):
 
         if name in ('wind_b', 'wind_speed_b', 'wind', 'theta', 'q'):
             # seed by cycle time so obs network is reproducible across cases, still random over time
-            np.random.seed(int(kwargs['time'].timestamp()) % (2**32 - 1))
-            nobs = self._draw_count(kwargs['nobs'])
+            rs = np.random.RandomState(int(kwargs['time'].timestamp()) % (2**32 - 1))
+            nobs = self._draw_count(rs, kwargs['nobs'])
             if self.network_type == 'global':
                 if nobs is None:
                     nobs = 1000
-                y = np.random.uniform(grid.ymin, grid.ymax, nobs)
-                x = np.random.uniform(grid.xmin, grid.xmax, nobs)
+                y = rs.uniform(grid.ymin, grid.ymax, nobs)
+                x = rs.uniform(grid.xmin, grid.xmax, nobs)
 
             elif self.network_type == 'targeted':
                 if nobs is None:
@@ -169,8 +169,8 @@ class Vort3DObs(SyntheticObs):
                 def sample_uniform_disk(n):
                     xs, ys = [], []
                     while len(xs) < n:
-                        x1 = np.random.uniform(true_center_x - self.obs_range, true_center_x + self.obs_range)
-                        y1 = np.random.uniform(true_center_y - self.obs_range, true_center_y + self.obs_range)
+                        x1 = rs.uniform(true_center_x - self.obs_range, true_center_x + self.obs_range)
+                        y1 = rs.uniform(true_center_y - self.obs_range, true_center_y + self.obs_range)
                         dist = np.hypot(x1 - true_center_x, y1 - true_center_y)
                         if dist <= self.obs_range:
                             xs.append(x1)
@@ -183,9 +183,9 @@ class Vort3DObs(SyntheticObs):
                     assert self.core_bias_scale is not None
                     xs, ys = [], []
                     while len(xs) < n:
-                        r = abs(np.random.normal(0, self.core_bias_scale))
+                        r = abs(rs.normal(0, self.core_bias_scale))
                         if r <= self.obs_range:
-                            theta = np.random.uniform(0, 2 * np.pi)
+                            theta = rs.uniform(0, 2 * np.pi)
                             xs.append(true_center_x + r * np.cos(theta))
                             ys.append(true_center_y + r * np.sin(theta))
                     return xs, ys
@@ -221,13 +221,13 @@ class Vort3DObs(SyntheticObs):
                     zmin_pa, zmax_pa = self.zmin * unit_scale, self.zmax * unit_scale
                 def draw_z(n):
                     if self.z_dist == 'exp':
-                        u = np.random.random(n)
+                        u = rs.random(n)
                         if self.z_lambda == 0:
                             t = u  # uniform limit as z_lambda->0, avoids 0/0 below
                         else:
                             t = -np.log(1 - u * (1 - np.exp(-self.z_lambda))) / self.z_lambda
                         return zmax_pa - t * (zmax_pa - zmin_pa)
-                    return np.random.uniform(zmin_pa, zmax_pa, n)
+                    return rs.uniform(zmin_pa, zmax_pa, n)
             elif name == 'wind_speed_b':
                 # at the boundary layer's pressure, so vertical localization applies
                 draw_z = lambda n: np.full(n, model._layer_pressure[model.layer_names[-1]])
@@ -238,9 +238,9 @@ class Vort3DObs(SyntheticObs):
             # sparse uniform layer over the whole domain, drawn after the main network so the
             # main network's obs are unchanged by adding it
             if self.global_nobs is not None and self.network_type != 'global':
-                ng = self._draw_count(self.global_nobs)
-                yg = np.random.uniform(grid.ymin, grid.ymax, ng)
-                xg = np.random.uniform(grid.xmin, grid.xmax, ng)
+                ng = self._draw_count(rs, self.global_nobs)
+                yg = rs.uniform(grid.ymin, grid.ymax, ng)
+                xg = rs.uniform(grid.xmin, grid.xmax, ng)
                 x, y, z = np.concatenate([x, xg]), np.concatenate([y, yg]), np.concatenate([z, draw_z(ng)])
                 nobs += ng
 

@@ -1,6 +1,7 @@
 import os
 import subprocess
 import numpy as np
+from NEDAS.utils.rng import task_rng
 from pyproj import Proj
 from NEDAS.grid import RegularGrid, Grid
 from NEDAS.utils.conversion import units_convert, t2s, dt1h
@@ -294,7 +295,8 @@ class NextsimDGModel(Model[RegularGrid]):
             return
 
         # 3. add perturbations
-        np.random.seed(time.second+ens_mem_id)
+        # ponytail: still the global RNG for the perturb helpers below, but seeded per task here
+        np.random.seed(int(task_rng(self.c.config.seed, ens_mem_id + 1, int(time.timestamp())).integers(2**32)))
         # here, if 'restart section is not under perturb section
         # we only link the restart file to each ensemble directory
         if 'restart' not in self.perturb or kwargs['time'] != self.c.config.time_start:

@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Callable, Any
 from NEDAS.utils.conversion import ensure_list, expand_scale_dict, dt1h
 from NEDAS.utils import random_perturb, spatial_operation, parallel
+from NEDAS.utils.rng import task_rng
 from NEDAS.grid import GridType, RegularGrid
 from .context import Context
 
@@ -19,11 +20,10 @@ class PerturbField:
     params: dict[str, dict[str, Any]]= {}
 
     def __init__(self, **kwargs) -> None:
-        # get seed, if not specified get a random seed from system entropy
-        seed = kwargs.get('seed', int.from_bytes(os.urandom(4), 'little'))
-        assert isinstance(seed, int), f"seed {seed} invalid"
-        # set the random seed
-        np.random.seed(seed)
+        # one stream per (seed, member, cycle), fresh entropy without a seed (NEDAS#32)
+        seed = kwargs.get('seed')
+        assert seed is None or isinstance(seed, int), f"seed {seed} invalid"
+        self.rng = task_rng(seed, kwargs.get('member', 0) + 1, kwargs.get('cycle', 0))
 
         self.grid = kwargs['grid']
 
@@ -197,19 +197,19 @@ class PerturbField:
         """ Generate a random perturbation using the Gaussian random field method """
         grid = self.grid
         assert isinstance(grid, RegularGrid), f"perturbation by random_field_gaussian only support RegularGrid, {grid}"
-        p = random_perturb.random_field_gaussian(grid.nx, grid.ny, rec['amp'][s], rec['hcorr'][s]/grid.dx)
+        p = random_perturb.random_field_gaussian(grid.nx, grid.ny, rec['amp'][s], rec['hcorr'][s]/grid.dx, self.rng)
         return p
 
     def perturb_random_powerlaw(self, rec: dict[str, Any], s: int) -> np.ndarray:
         """ Generate a random perturbation using the powerlaw method """
         grid = self.grid
         assert isinstance(grid, RegularGrid), "perturbation by random_field_powerlaw only support RegularGrid"
-        p = random_perturb.random_field_powerlaw(grid.nx, grid.ny, rec['amp'][s], rec['powerlaw'][s])
+        p = random_perturb.random_field_powerlaw(grid.nx, grid.ny, rec['amp'][s], rec['powerlaw'][s], self.rng)
         return p
 
     def perturb_random_displace(self, rec: dict[str, Any], s: int) -> np.ndarray:
         """ Generate a random perturbation using the displacement method (returns a vector field) """
-        du, dv = random_perturb.random_displacement(self.grid, self.grid.mask, rec['amp'][s], rec['hcorr'][s]/self.grid.dx)
+        du, dv = random_perturb.random_displacement(self.grid, self.grid.mask, rec['amp'][s], rec['hcorr'][s]/self.grid.dx, self.rng)
         return np.array([du, dv])
 
     def make_correlated_perturb(self, prev_perturb: np.ndarray, perturb: np.ndarray, corr: float) -> np.ndarray:
@@ -301,7 +301,7 @@ class Perturbation:
         error = None
         try:
             for rec in self.task_list[c.pid]:
-                p = PerturbField(**rec, grid=c.grid)
+                p = PerturbField(**{'seed': c.config.seed, **rec}, grid=c.grid, cycle=int(c.time.timestamp()))
                 model = c.models[rec['model_src']]  # model class object
                 member = rec['member']
                 variable_list = ensure_list(rec['variable'])

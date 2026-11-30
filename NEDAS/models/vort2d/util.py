@@ -2,7 +2,7 @@ import numpy as np
 from NEDAS.utils.random_perturb import random_field_powerlaw
 from NEDAS.utils.fft_lib import fft2, ifft2, get_wn
 
-def initial_condition(grid, Vmax, Rmw, Vbg, Vslope, loc_sprd=0):
+def initial_condition(grid, Vmax, Rmw, Vbg, Vslope, loc_sprd=0, rng=None):
     """
     Initialize the 2d vortex model with a Rankine vortex embedded in a random wind flow.
 
@@ -13,20 +13,21 @@ def initial_condition(grid, Vmax, Rmw, Vbg, Vslope, loc_sprd=0):
         Vbg (float): Background flow average wind speed, m/s
         Vslope (int): Background flow kinetic energy spectrum power law (typically -2)
         loc_sprd (float, optional): The ensemble spread in vortex center position, m
+        rng (np.random.Generator, optional): The random generator; fresh entropy if None
 
     Returns:
         np.ndarray: The vector velocity field, shape (2, ny, nx).
     """
-    np.random.seed()
+    rng = np.random.default_rng() if rng is None else rng
 
     # the vortex is randomly placed in the domain
-    center_x = 0.5*(grid.xmin+grid.xmax) + np.random.normal(0, loc_sprd)
-    center_y = 0.5*(grid.ymin+grid.ymax) + np.random.normal(0, loc_sprd)
+    center_x = 0.5*(grid.xmin+grid.xmax) + rng.normal(0, loc_sprd)
+    center_y = 0.5*(grid.ymin+grid.ymax) + rng.normal(0, loc_sprd)
 
     vortex = rankine_vortex(grid, Vmax, Rmw, center_x, center_y)
 
     # the background wind field is randomly drawn
-    bkg_flow = random_flow(grid, Vbg, Vslope)
+    bkg_flow = random_flow(grid, Vbg, Vslope, rng)
 
     return vortex + bkg_flow
 
@@ -61,7 +62,7 @@ def rankine_vortex(grid, Vmax, Rmw, center_x, center_y):
 
     return np.array([u, v])
 
-def random_flow(grid, amp, power_law):
+def random_flow(grid, amp, power_law, rng=None):
     """
     Generate a random velocity field as the background flow
 
@@ -79,7 +80,7 @@ def random_flow(grid, amp, power_law):
 
     # generate random streamfunction for the wind
     # note: streamfunc powerlaw = wind powerlaw - 2
-    psi = random_field_powerlaw(nx, ny, 1, power_law-2)
+    psi = random_field_powerlaw(nx, ny, 1, power_law-2, rng)
 
     # convert to wind
     u = -(np.roll(psi, -1, axis=0) - np.roll(psi, 1, axis=0)) / (2.0*dx)
