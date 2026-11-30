@@ -233,7 +233,9 @@ class Inflation(ABC):
             obs_value = c.obs.obs_seq[obs_rec_id]['obs']
             stats['total_nobs'] += nv * nobs
             stats['omb2'] += np.sum((obs_value - mean_obs_prior)**2)
-            stats['varo'] += np.sum(c.obs.obs_seq[obs_rec_id]['err_std']**2) * nv
+            # err_std carries the tempering factor err.infl (ESMDA, multiscale); the innovation
+            # check is against the true R, which is the obs error in every pass (NEDAS#33)
+            stats['varo'] += np.sum((c.obs.obs_seq[obs_rec_id]['err_std'] / obs_rec.err.infl)**2) * nv
             stats['varb'] += np.sum(variance_obs_prior)
             if have_obs_post and variance_obs_post is not None:
                 stats['amb2'] += np.sum((mean_obs_post - mean_obs_prior)**2)

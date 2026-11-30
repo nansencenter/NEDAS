@@ -89,6 +89,11 @@ class Assimilator(ABC):
         if c.inflation_func.timing == 'per_iteration':
             c.logger('Posterior inflation')(c.inflation_func)(c, 'post')
 
+    def inflation_transform(self, name: str, v) -> dict | None:
+        """Transform (QCEF probit options) that posterior relaxation should use for field `name`,
+        component v (None for a scalar field); None to relax the plain values"""
+        return None
+
     def partition_grid(self, c: Context) -> None:
         """
         Partition the analysis grid into several parts and distribute the workload over the mpi ranks.
