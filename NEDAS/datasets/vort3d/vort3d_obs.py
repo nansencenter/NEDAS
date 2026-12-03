@@ -84,6 +84,10 @@ class Vort3DObs(SyntheticObs):
     # for the global_nobs layer, as rawinsondes); the same seed gives the same locations for every
     # variable with the same nobs, so profiles are collocated, and 'wind_speed_b' with that nobs
     # sits at their feet (an SFMR-like surface wind speed). nobs counts locations, not obs.
+    region_radii: list | None = None  # regions network: [r_core, r_outskirt] (m) around the true
+    region_nobs: list | None = None   # vortex center, and the location count in each of the core disk,
+    # the outskirt annulus and the environment (rest of the domain), each an int or [min, max]
+    # (see _draw_count); obs_def nobs is ignored. Uniform density within each region.
 
     @staticmethod
     def _draw_count(rs, n):
@@ -209,6 +213,29 @@ class Vort3DObs(SyntheticObs):
                     x, y = x_core + x_unif, y_core + y_unif
                 x = np.array(x)
                 y = np.array(y)
+
+            elif self.network_type == 'regions':
+                r1, r2 = self.region_radii
+                lx = grid.xmax - grid.xmin
+                xs, ys = [], []
+                for n, (rlo, rhi) in zip(self.region_nobs, [(0, r1), (r1, r2), (r2, np.inf)]):
+                    n, k = self._draw_count(rs, n), 0
+                    while k < n:
+                        if np.isfinite(rhi):
+                            # uniform in the annulus (r^2 uniform); x wraps (cyclic), y rejected at the walls
+                            r = np.sqrt(rs.uniform(rlo**2, rhi**2))
+                            a = rs.uniform(0, 2 * np.pi)
+                            x1 = grid.xmin + (true_center_x + r * np.cos(a) - grid.xmin) % lx
+                            y1 = true_center_y + r * np.sin(a)
+                            if not grid.ymin <= y1 <= grid.ymax:
+                                continue
+                        else:
+                            x1, y1 = rs.uniform(grid.xmin, grid.xmax), rs.uniform(grid.ymin, grid.ymax)
+                            dx = (x1 - true_center_x + lx / 2) % lx - lx / 2
+                            if np.hypot(dx, y1 - true_center_y) < rlo:
+                                continue
+                        xs.append(x1); ys.append(y1); k += 1
+                x, y, nobs = np.array(xs), np.array(ys), len(xs)
 
             else:
                 raise ValueError('unknown network type: '+self.network_type)
