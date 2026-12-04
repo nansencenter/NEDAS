@@ -11,6 +11,38 @@ DA schemes, or other backward-compatible features land in the next minor release
 
 ## [Unreleased]
 
+### Fixed
+- Adaptive inflation estimates (adaptive RTPS/RTPP and adaptive multiplicative) compared
+  the innovations with the obs error including its tempering factor `err.infl`, so with
+  ESMDA or other tempered/multiscale outer loops the ensemble always looked over-dispersed
+  and the adaptive coefficient stayed 0. They now use the true obs error R (#33)
+- Posterior RTPS with `once_after_outer_loop` timing relaxed the plain values of QCEF's
+  bounded variables, pushing members past the bound (e.g. q < 0). Variables that the
+  assimilator maps to a transformed space are now relaxed in that space, with each point's
+  transform fitted to the prior ensemble as in the QCEF update. The `per_iteration` timing
+  still relaxes plain values: use `once_after_outer_loop` with bounded QCEF variables (#33)
+- Random draws that ran in forked scheduler workers or reseeded numpy's global RNG
+  identically for every task now use a per-task generator seeded by the config `seed` and
+  the task keys (member, time), so results no longer depend on `nproc` or scheduling order
+  and the truth and each member get disjoint streams (#32):
+  - `vort2d` truth and initial ensemble are reproducible (they reseeded from system
+    entropy on every call)
+  - perturbations with a configured `seed` no longer give every member the same draw
+  - `nextsim` (v3) perturbation seeds no longer collide across runs (`time.second + member`)
+  - synthetic obs noise and the `vort3d` obs network use a local generator with the same
+    seed, so their values are unchanged
+  - Remaining on the global RNG (main process, reproducible): the synthetic, `vort2d`,
+    `osisaf` and `cs2smos` obs networks, the PDAF `seedset` fallback and the ETKF random
+    rotation
+- QCEF's regression step was linear only, so for nonlinear obs operators (e.g. y = x^3,
+  sqrt) the state increments followed a straight-line fit, unlike DART's QCEFF, which also
+  offers rank regression (`regression_kind = 2` in `assim_tools_mod`, exploration branch;
+  Anderson 2019, MWR 147, 2847). `regression_kind: RANK` now regresses the obs increments in
+  rank space (scaled by the Spearman correlation, piecewise-linear back to values, slope
+  extrapolation outside the ensemble), matching DART's loops to round-off and reproducing
+  Anderson (2019) on Lorenz-96. Default `LINEAR` is unchanged; RANK needs distance
+  localization
+
 ## [1.4.0] - 2026-11-24
 
 ### Added
