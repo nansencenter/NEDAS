@@ -19,3 +19,7 @@ seed: 0
 # UNBOUNDED_RHF: likelihood uniform between members (trapezoidal is not implemented), normal on the tails
 rectangular_quadrature: True
 gaussian_likelihood_tails: False
+
+# regression of the obs increments onto the state and obs (in probit space): LINEAR, or RANK, the
+# nonlinear rank regression of Anderson (2019) (DART exploration branch, regression_kind = 2)
+regression_kind: LINEAR

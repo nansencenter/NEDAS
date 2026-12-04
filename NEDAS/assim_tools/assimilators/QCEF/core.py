@@ -28,6 +28,7 @@ class QCEFAssimilator(SerialAssimilator):
     sort_obs_inc: bool
     rectangular_quadrature: bool
     gaussian_likelihood_tails: bool
+    regression_kind: str
     seed: int
 
     def option(self, name: str, v) -> dict:
@@ -142,6 +143,15 @@ class QCEFAssimilator(SerialAssimilator):
                            hroi, vroi, troi,
                            h_local_func, v_local_func, t_local_func, correlation_local_func,
                            impact_on_variable) -> None:
+        if self._rank_regression(correlation_local_func):
+            h_lf = h_local_func(state_h_dist, hroi)
+            near = np.where(h_lf > 0)[0]
+            if near.size == 0:
+                return
+            lfactor = (h_lf[near][None, :] * v_local_func(state_v_dist[:, near], vroi)
+                       * (t_local_func(state_t_dist, troi) * impact_on_variable)[:, None])
+            update_ensemble_rank(state_prior, ind[near], lfactor, obs_prior, obs_incr)
+            return
         # linear regression in probit space: the EAKF's, without static members
         update_local_state_linear(state_prior, state_static, obs_prior, obs_prior_static, obs_incr,
                                   ind, state_h_dist, state_v_dist, state_t_dist,
@@ -154,11 +164,108 @@ class QCEFAssimilator(SerialAssimilator):
                          hroi, vroi, troi,
                          h_local_func, v_local_func, t_local_func, correlation_local_func,
                          impact_on_variable) -> None:
+        if self._rank_regression(correlation_local_func):
+            lf = h_local_func(h_dist, hroi) * v_local_func(v_dist, vroi) * t_local_func(t_dist, troi) * impact_on_variable
+            near = np.where(np.logical_and(~used[ind], lf > 0))[0]
+            if near.size == 0:
+                return
+            nlobs, nens = obs_data.shape
+            update_ensemble_rank(obs_data.reshape((nlobs, 1, nens)), ind[near],
+                                 lf[near].reshape((1, near.size)), obs_prior, obs_incr)
+            return
         update_local_obs_linear(obs_data, obs_data_static, used, obs_prior, obs_prior_static, obs_incr,
                                 ind, h_dist, v_dist, t_dist,
                                 hroi, vroi, troi,
                                 h_local_func, v_local_func, t_local_func, correlation_local_func,
                                 impact_on_variable, 1.0, 0.0, True)
+
+    def _rank_regression(self, correlation_local_func) -> bool:
+        kind = getattr(self, 'regression_kind', 'LINEAR')
+        if kind == 'LINEAR':
+            return False
+        if kind != 'RANK':
+            raise NotImplementedError(f"QCEF: regression_kind {kind} (LINEAR or RANK)")
+        if correlation_local_func is not None:
+            raise NotImplementedError("QCEF: correlation-based localization with rank regression")
+        return True
+
+
+# ---------------------------------------------------------------- rank regression (DART exploration branch)
+# Anderson (2019, MWR 147, 2847): the obs increments are taken to rank space, regressed onto the
+# state ranks with the Spearman correlation, and mapped back by piecewise-linear interpolation
+# between the sorted members, extrapolating outside them with the least-squares rank/value slope.
+# DART: assim_tools_mod rank_reg_state_incs, vals_to_ranks, ranks_to_vals, rank_slope
+# (regression_kind = 2, NCAR/DART branch exploration, 2022).
+
+@njit
+def rank_slope(xs):
+    """Least-squares slope of the sorted values xs against their ranks 1..n"""
+    n = xs.size
+    r = np.arange(1.0, n + 1.0)
+    return np.sum((xs - xs.mean()) * (r - (n + 1) / 2)) / (n - 1) / (n * (n + 1) / 12)
+
+
+@njit
+def vals_to_ranks(xs, vals):
+    """Fractional ranks of vals among the sorted members xs, extrapolated linearly outside them"""
+    n = xs.size
+    r = np.interp(vals, xs, np.arange(1.0, n + 1.0))
+    lo, hi = vals < xs[0], vals > xs[-1]
+    if lo.any() or hi.any():
+        slope = rank_slope(xs)
+        r[lo] = 1 + (vals[lo] - xs[0]) / slope
+        r[hi] = n + (vals[hi] - xs[-1]) / slope
+    return r
+
+
+@njit
+def ranks_to_vals(xs, ranks):
+    """The inverse of vals_to_ranks"""
+    n = xs.size
+    v = np.interp(ranks, np.arange(1.0, n + 1.0), xs)
+    lo, hi = ranks < 1, ranks > n
+    if lo.any() or hi.any():
+        slope = rank_slope(xs)
+        v[lo] = xs[0] + slope * (ranks[lo] - 1)
+        v[hi] = xs[-1] + slope * (ranks[hi] - n)
+    return v
+
+
+@njit
+def member_ranks(x):
+    """1-based rank of each member (ties in member order, as DART's insertion sort)"""
+    r = np.empty(x.size)
+    r[np.argsort(x, kind='mergesort')] = np.arange(1.0, x.size + 1.0)
+    return r
+
+
+@njit
+def obs_rank_increments(obs_prior, obs_incr):
+    """Obs ranks and the obs increments in rank space"""
+    obs_rank = member_ranks(obs_prior)
+    post_rank = vals_to_ranks(np.sort(obs_prior), obs_prior + obs_incr)
+    return obs_rank, post_rank - obs_rank
+
+
+@njit
+def rank_regression_increment(x, obs_rank, rank_incr):
+    """State increments of the members x: rank increments times the rank correlation, back to values"""
+    n = x.size
+    m, var = (n + 1) / 2, n * (n + 1) / 12
+    state_rank = member_ranks(x)
+    corr = np.sum((state_rank - m) * (obs_rank - m)) / (n - 1) / var
+    return ranks_to_vals(np.sort(x), state_rank + corr * rank_incr) - x
+
+
+@njit
+def update_ensemble_rank(ens, sub, lfactor, obs_prior, obs_incr) -> None:
+    """ens[sub[j], n, :] += lfactor[n, j] * rank regression increment, in place (ens point-major)"""
+    obs_rank, rank_incr = obs_rank_increments(obs_prior, obs_incr)
+    for n in range(lfactor.shape[0]):
+        for j in range(sub.size):
+            if lfactor[n, j] > 0:
+                row = ens[sub[j], n]
+                row += lfactor[n, j] * rank_regression_increment(row, obs_rank, rank_incr)
 
 
 # ---------------------------------------------------------------- obs-space increments (DART assim_tools_mod)
