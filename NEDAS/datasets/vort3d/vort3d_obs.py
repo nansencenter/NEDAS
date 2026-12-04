@@ -79,6 +79,16 @@ class Vort3DObs(SyntheticObs):
     # 'targeted' network so the outer vortex and environment are also observed; [min, max] draws
     # a new count each cycle (see _draw_count)
 
+    profile: bool = False  # dropsonde-like profiles: each horizontal location of 'wind', 'theta'
+    # and 'q' observed at every model level within [zmin, zmax] instead of one random level (also
+    # for the global_nobs layer, as rawinsondes); the same seed gives the same locations for every
+    # variable with the same nobs, so profiles are collocated, and 'wind_speed_b' with that nobs
+    # sits at their feet (an SFMR-like surface wind speed). nobs counts locations, not obs.
+    region_radii: list | None = None  # regions network: [r_core, r_outskirt] (m) around the true
+    region_nobs: list | None = None   # vortex center, and the location count in each of the core disk,
+    # the outskirt annulus and the environment (rest of the domain), each an int or [min, max]
+    # (see _draw_count); obs_def nobs is ignored. Uniform density within each region.
+
     @staticmethod
     def _draw_count(rs, n):
         """Obs count for this cycle: an int is fixed; [min, max] draws uniformly (inclusive) from
@@ -204,6 +214,29 @@ class Vort3DObs(SyntheticObs):
                 x = np.array(x)
                 y = np.array(y)
 
+            elif self.network_type == 'regions':
+                r1, r2 = self.region_radii
+                lx = grid.xmax - grid.xmin
+                xs, ys = [], []
+                for n, (rlo, rhi) in zip(self.region_nobs, [(0, r1), (r1, r2), (r2, np.inf)]):
+                    n, k = self._draw_count(rs, n), 0
+                    while k < n:
+                        if np.isfinite(rhi):
+                            # uniform in the annulus (r^2 uniform); x wraps (cyclic), y rejected at the walls
+                            r = np.sqrt(rs.uniform(rlo**2, rhi**2))
+                            a = rs.uniform(0, 2 * np.pi)
+                            x1 = grid.xmin + (true_center_x + r * np.cos(a) - grid.xmin) % lx
+                            y1 = true_center_y + r * np.sin(a)
+                            if not grid.ymin <= y1 <= grid.ymax:
+                                continue
+                        else:
+                            x1, y1 = rs.uniform(grid.xmin, grid.xmax), rs.uniform(grid.ymin, grid.ymax)
+                            dx = (x1 - true_center_x + lx / 2) % lx - lx / 2
+                            if np.hypot(dx, y1 - true_center_y) < rlo:
+                                continue
+                        xs.append(x1); ys.append(y1); k += 1
+                x, y, nobs = np.array(xs), np.array(ys), len(xs)
+
             else:
                 raise ValueError('unknown network type: '+self.network_type)
 
@@ -243,6 +276,15 @@ class Vort3DObs(SyntheticObs):
                 xg = rs.uniform(grid.xmin, grid.xmax, ng)
                 x, y, z = np.concatenate([x, xg]), np.concatenate([y, yg]), np.concatenate([z, draw_z(ng)])
                 nobs += ng
+
+            if self.profile and name in ('wind', 'theta', 'q'):
+                levels = np.array(sorted(p for p in model._layer_pressure.values()
+                                         if min(zmin_pa, zmax_pa) <= p <= max(zmin_pa, zmax_pa)))
+                if levels.size == 0:
+                    raise ValueError(f'profile: no model level within [{zmin_pa}, {zmax_pa}] Pa')
+                x, y = np.repeat(x, levels.size), np.repeat(y, levels.size)
+                z = np.tile(levels, nobs)
+                nobs *= levels.size
 
             obs_seq = {'obs': np.full(nobs, np.nan),
                     't': np.full(nobs, kwargs['time']),
