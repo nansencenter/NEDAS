@@ -428,27 +428,29 @@ class State:
         c.comm.Barrier()
         return state
 
-    def transpose_to_field_complete(self, c: Context, state: StateEns) -> FieldEns:
+    def transpose_to_field_complete(self, c: Context, state: StateEns, mem_list: dict[int, list[int]] | None = None) -> FieldEns:
         """
         Transposes back the state to field-complete fields
 
         Args:
             c (Context): the runtime context
             state (StateEns): the locally stored ensemble-complete field chunks for subset of par_id
+            mem_list (dict): the member ids on each pid_mem, default c.mem_list
 
         Returns:
             FieldEns: the locally stored field-complete fields for subset of mem_id,rec_id.
         """
         fields = {}
+        mem_list = c.mem_list if mem_list is None else mem_list
 
         # all pid goes through their own task list simultaneously
         nr = len(self.rec_list[c.pid_rec])
-        nm_max = int(np.max([len(lst) for p,lst in c.mem_list.items()]))
+        nm_max = int(np.max([len(lst) for p,lst in mem_list.items()]))
         c.total_tasks = nr * nm_max
         for r, rec_id in enumerate(self.rec_list[c.pid_rec]):
 
             # all pid goes through their own mem_list simultaneously
-            mem_list_own = c.mem_list[c.pid_mem]
+            mem_list_own = mem_list[c.pid_mem]
 
             for m in range(nm_max):
                 status = f"processing mem{mem_list_own[m]} rec{rec_id}" if m < len(mem_list_own) else "waiting"
@@ -458,8 +460,8 @@ class State:
                 # prepare an empty fld for receiving if not at the end of mem_list
                 mem_id = None
                 fld = None
-                if m < len(c.mem_list[c.pid_mem]):
-                    mem_id = c.mem_list[c.pid_mem][m]
+                if m < len(mem_list[c.pid_mem]):
+                    mem_id = mem_list[c.pid_mem][m]
                     rec = self.info.fields[rec_id]
                     if rec.is_vector:
                         fld = np.full((2,)+c.grid.x.shape, np.nan)
@@ -472,15 +474,15 @@ class State:
                 #
                 #  1) send my fld_chk to dst_pid, for dst_pid<pid first
                 for dst_pid in range(0, c.pid_mem):
-                    if m < len(c.mem_list[dst_pid]):
-                        dst_mem_id = c.mem_list[dst_pid][m]
+                    if m < len(mem_list[dst_pid]):
+                        dst_mem_id = mem_list[dst_pid][m]
                         c.comm_mem.send(state[dst_mem_id, rec_id], dest=dst_pid, tag=m)
                         del state[dst_mem_id, rec_id]   # free up memory
 
                 #  2) receive fld_chk from a list of src_pid, from src_pid>=pid first
                 #     because they wait to send stuff before able to receive themselves,
                 #     cycle back to receive from src_pid<pid then.
-                if m < len(c.mem_list[c.pid_mem]):
+                if m < len(mem_list[c.pid_mem]):
                     assert mem_id is not None
                     assert fld is not None
                     for src_pid in np.mod(np.arange(c.config.nproc_mem)+c.pid_mem, c.config.nproc_mem):
@@ -496,8 +498,8 @@ class State:
 
                 #  3) finish sending fld_chk to dst_pid, for dst_pid>pid now
                 for dst_pid in range(c.pid_mem+1, c.config.nproc_mem):
-                    if m < len(c.mem_list[dst_pid]):
-                        dst_mem_id = c.mem_list[dst_pid][m]
+                    if m < len(mem_list[dst_pid]):
+                        dst_mem_id = mem_list[dst_pid][m]
                         c.comm_mem.send(state[dst_mem_id, rec_id], dest=dst_pid, tag=m)
                         del state[dst_mem_id, rec_id]   # free up memory
         c.comm.Barrier()
