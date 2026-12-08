@@ -49,6 +49,8 @@ def get_inflation_func(c: Context) -> Inflation:
             kwargs = {}
             if key == 'multiplicative' and 'max_coef' in c.config.inflation_def:
                 kwargs['max_coef'] = c.config.inflation_def['max_coef']
+            if key == 'multiplicative' and 'damping' in c.config.inflation_def:
+                kwargs['damping'] = c.config.inflation_def['damping']
             if key == 'multiplicative' and 'post_infl_formula' in c.config.inflation_def:
                 kwargs['post_infl_formula'] = c.config.inflation_def['post_infl_formula']
             return InflationClass(coef, adaptive, prior, post, timing, **kwargs)

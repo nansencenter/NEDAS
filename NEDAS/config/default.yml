@@ -185,7 +185,10 @@ inflation_def:
                              # 'type'/'coef'/'adaptive' can each also be a per-iteration
                              # dict, e.g. {iter0: 1.0, iter1: 1.2, default: 1.0}
   adaptive: False            # if true, run an adaptive version of the inflation scheme
-  coef: 1.0                  # static inflation coefficient
+  coef: 1.0                  # static inflation coefficient (adaptive prior: first-cycle value)
+                             # adaptive prior inflation is lagged as in DART: applied with the
+                             # previous cycle's estimate, updated from the inflated obs priors
+  # damping: 1.0             # adaptive prior: lam = 1 + damping*(lam - 1) each cycle (DART 0.9)
 
 # covariance localization technique in assimilation
 localization_def:       # localization is configured separately for horizontal, vertical and temporal relations

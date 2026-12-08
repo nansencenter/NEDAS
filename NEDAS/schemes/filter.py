@@ -250,6 +250,20 @@ class FilterAnalysisScheme(Scheme):
         self.c.state = State(self.c)
         self.c.logger('Prepare prior state')(self.c.state.prepare_state)(self.c)
 
+        # per-iteration prior inflation, before the obs priors so that H(x) sees the inflated state
+        # (DART order: inflate, forward operators, assimilate; NEDAS#33). The inflated fields are
+        # written back so that ranks reading other records from file see them too.
+        inf = self.c.inflation_func
+        if inf.prior and inf.timing == 'per_iteration':
+            if not all(tf.is_identity for tf in self.c.transform_funcs):
+                self.c.log_event("per-iteration prior inflation acts on the transformed fields, but H(x) is "
+                                 "computed from the full state: use once_after_outer_loop", flag='warning')
+            # the increment is taken from the uninflated prior, so the inflation reaches the model
+            # state (before, current + post - inflated prior cancelled it)
+            self.c.state.fields_prior_orig = {k: v.copy() for k, v in self.c.state.fields_prior.items()}
+            self.c.logger('Prior inflation')(inf)(self.c, 'prior')
+            self.c.state.output_state(self.c, 'prior')
+
         # prepare the observations
         self.c.obs = Obs(self.c)
         self.c.logger('Prepare obs')(self.c.obs.prepare_obs)(self.c)
@@ -257,6 +271,11 @@ class FilterAnalysisScheme(Scheme):
         if self.c.nens_static > 0:
             self.c.logger('Prepare obs from static members')(self.c.obs.prepare_obs_from_static)(self.c)
         self.c.logger('Output obs prior')(self.c.obs.output_obs)(self.c, 'prior')
+
+        # adaptive prior inflation, lagged as in DART: estimate the next cycle's coef from these obs
+        # priors of the already-inflated state (once timing: from the first iteration's obs priors)
+        if inf.prior and inf.adaptive and (inf.timing == 'per_iteration' or self.c.iter == 0):
+            self.c.logger('Adaptive prior inflation (for next cycle)')(inf.adaptive_prior_inflation)(self.c)
 
         # cache the true cycle-start obs-prior (iteration 0 only) for the once-timing posterior
         # inflation's own adaptive Desroziers estimate (core/inflation.py's

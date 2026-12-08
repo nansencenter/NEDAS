@@ -103,9 +103,14 @@ class DARTAssimilator(Assimilator):
         if c.state.info.scalars:
             raise NotImplementedError("DART: scalar state variables are not supported")
         inf = c.inflation_func
-        if (inf.prior or inf.post) and (getattr(inf, 'adaptive', False) or getattr(inf, 'coef', 1.0) != 1.0):
-            raise NotImplementedError("DART: use assimilator_def.inflation, not inflation_def "
+        if inf.post and (getattr(inf, 'adaptive', False) or getattr(inf, 'coef', 1.0) != 1.0):
+            raise NotImplementedError("DART: use assimilator_def.inflation.posterior, not inflation_def "
                                       "(DART inflates inside filter)")
+        if self.inflation['prior']['flavor'] != 0:
+            # DART gets the obs priors NEDAS computed, so its own prior inflation would inflate the
+            # state but not H(x) (NEDAS#33); NEDAS applies inflation_def prior inflation before H(x)
+            raise NotImplementedError("DART: prior inflation flavor must be 0, use inflation_def "
+                                      "'prior,multiplicative' instead")
         if getattr(c.grid, 'distance_type', 'cartesian') != 'cartesian':
             raise NotImplementedError("DART: only cartesian grids (threed_cartesian location)")
         for rec in c.obs.info.records.values():

@@ -21,6 +21,21 @@ DA schemes, or other backward-compatible features land in the next minor release
   assimilator maps to a transformed space are now relaxed in that space, with each point's
   transform fitted to the prior ensemble as in the QCEF update. The `per_iteration` timing
   still relaxes plain values: use `once_after_outer_loop` with bounded QCEF variables (#33)
+- Prior inflation with the default `per_iteration` timing was applied after the obs priors
+  were computed, so H(x) did not see it, and the increment was taken from the inflated
+  prior, so the inflation never reached the model state. It is now applied before the obs
+  priors and kept in the increment; with one outer-loop iteration `per_iteration` and
+  `once_after_outer_loop` give the same result. Adaptive prior inflation is lagged as in
+  DART (Anderson 2009): each cycle applies the previous cycle's estimate, damped by the new
+  `inflation_def.damping` (default 1.0, no damping; DART uses 0.9), and the next estimate is
+  made from the obs priors of the inflated state, clipped to [1, `max_coef`]. Before, the
+  `once_after_outer_loop` estimate read obs priors from before the cycle's obs were set up,
+  and the `per_iteration` one could give NaN when omb2 < varo (#33)
+- Adaptive inflation statistics were not summed across record ranks, so with
+  `nproc_rec > 1` each rank could compute a different coefficient (#33)
+- The DART assimilator now refuses DART's own prior inflation (`flavor != 0`): DART gets the
+  obs priors NEDAS computed, so it inflated the state but not H(x). Use `inflation_def`
+  prior inflation, which NEDAS applies before H(x) (#33)
 - Random draws that ran in forked scheduler workers or reseeded numpy's global RNG
   identically for every task now use a per-task generator seeded by the config `seed` and
   the task keys (member, time), so results no longer depend on `nproc` or scheduling order

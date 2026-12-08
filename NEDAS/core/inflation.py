@@ -52,9 +52,10 @@ class Inflation(ABC):
         apply_inflation_once() instead, both before (prior) and after (post) the outer loop.
         """
         if flag == 'prior' and self.prior:
-            if self.adaptive:
-                assert self.validate_obs_ens(c, c.obs.obs_prior), "obs.obs_prior is corrupted, cannot compute obs_space_stats for adaptive inflation."
-                self.adaptive_prior_inflation(c)
+            # applied before the obs priors are computed (schemes/filter.py::filter_iter), with the
+            # coef estimated at the previous cycle; adaptive_prior_inflation() updates it afterwards
+            # from the obs priors of the inflated state, as DART does (NEDAS#33)
+            self.load_prior_coef(c)
             self.apply_inflation(c, flag)
 
         if flag == 'post' and self.post:
@@ -241,7 +242,8 @@ class Inflation(ABC):
                 stats['amb2'] += np.sum((mean_obs_post - mean_obs_prior)**2)
                 stats['omaamb'] += np.sum((obs_value - mean_obs_post)*(mean_obs_post - mean_obs_prior))
                 stats['vara'] += np.sum(variance_obs_post)
-        return stats
+        # each pid_rec holds different obs records: sum them, so every rank gets the same coef
+        return {k: c.comm_rec.allreduce(v) for k, v in stats.items()}
 
     def relaxation_adaptive_coef(self, c: Context) -> float:
         """Adaptive relaxation coefficient (Ying and Zhang 2015, QJRMS) -- shared by RTPP and
@@ -291,8 +293,12 @@ class Inflation(ABC):
         c.message = f"varb = {varb}, vara = {vara}, varo={varo}; omb2 = {omb2}; la={la}, beta={beta}; coef = {coef}"
         return coef
 
+    def load_prior_coef(self, c: Context) -> None:
+        """Set self.coef to this cycle's prior coef (lagged adaptive estimate); default: keep it"""
+
     @abstractmethod
     def adaptive_prior_inflation(self, c: Context):
+        """Estimate the next cycle's prior coef from the obs priors of the inflated prior"""
         pass
 
     @abstractmethod

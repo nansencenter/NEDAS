@@ -1,3 +1,5 @@
+import os
+import tempfile
 import numpy as np
 import unittest
 from unittest.mock import MagicMock
@@ -17,26 +19,63 @@ def _patch_stats(infl_obj, stats):
 
 
 class TestMultiplicativePriorInflation(unittest.TestCase):
+    """Lagged adaptive prior inflation (DART order, NEDAS#33): applied with the previous cycle's
+    estimate, damped; the estimate is made from the obs priors of the inflated prior."""
 
-    def _make(self):
-        return MultiplicativeInflation(coef=1.0, adaptive=True, prior=True, post=False)
+    def _make(self, coef=1.0, damping=1.0):
+        return MultiplicativeInflation(coef=coef, adaptive=True, prior=True, post=False, damping=damping)
 
-    def test_formula_coef(self):
-        infl = self._make()
-        varb, varo, omb2 = 4.0, 1.0, 9.0
-        # expected coef = sqrt((omb2 - varo) / varb) = sqrt(8/4) = sqrt(2)
-        _patch_stats(infl, {'total_nobs': 10, 'varb': varb*10, 'varo': varo*10, 'omb2': omb2*10,
-                             'vara': 0, 'omaamb': 0, 'amb2': 0})
+    def _ctx(self, time, tmp):
         c = _mock_context()
-        infl.adaptive_prior_inflation(c)
-        np.testing.assert_allclose(infl.coef, np.sqrt((omb2 - varo) / varb), rtol=1e-10)
+        c.time, c.iter, c.pid = time, 0, 0
+        c.config.time_start = 0
+        c.config.io_mode = 'offline'
+        c.prev_time = max(time - 1, 0)
+        c.fs.analysis_dir = lambda t, it: os.path.join(tmp, f'{t}_{it}')
+        os.makedirs(c.fs.analysis_dir(time, 0), exist_ok=True)
+        return c
 
-    def test_fallback_nobs_less_than_3(self):
-        infl = self._make()
-        _patch_stats(infl, {'total_nobs': 2, 'varb': 1, 'varo': 1, 'omb2': 2,
-                             'vara': 0, 'omaamb': 0, 'amb2': 0})
-        infl.adaptive_prior_inflation(_mock_context())
-        self.assertEqual(infl.coef, 1.0)
+    def test_first_cycle_uses_configured_coef_damped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            infl = self._make(coef=1.2, damping=0.9)
+            infl.load_prior_coef(self._ctx(0, tmp))
+            np.testing.assert_allclose(infl.coef, np.sqrt(1 + 0.9 * (1.2**2 - 1)))
+
+    def test_estimate_refers_to_uninflated_prior_and_lags(self):
+        varb_u, varo, omb2 = 4.0, 1.0, 9.0   # uninflated obs prior variance; truth lam = 2
+        with tempfile.TemporaryDirectory() as tmp:
+            infl = self._make(coef=1.1)
+            c0 = self._ctx(0, tmp)
+            # obs priors computed from the state inflated by coef=1.1
+            _patch_stats(infl, {'total_nobs': 10, 'varb': 1.1**2 * varb_u * 10, 'varo': varo * 10,
+                                'omb2': omb2 * 10, 'vara': 0, 'omaamb': 0, 'amb2': 0})
+            nxt = infl.adaptive_prior_inflation(c0)
+            np.testing.assert_allclose(nxt, np.sqrt((omb2 - varo) / varb_u))
+            self.assertEqual(infl.coef, 1.1)   # this cycle still applied the old coef
+            # next cycle, a fresh instance (rebuilt per iteration) loads it from file
+            c1 = self._ctx(1, tmp)
+            c1._prior_inflation_coef = None
+            infl1 = self._make(coef=1.1)
+            infl1.load_prior_coef(c1)
+            np.testing.assert_allclose(infl1.coef, np.sqrt(2.0))
+
+    def test_load_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            infl = self._make(coef=1.3, damping=0.5)
+            c = self._ctx(0, tmp)
+            infl.load_prior_coef(c); a = infl.coef
+            infl.load_prior_coef(c)
+            self.assertEqual(infl.coef, a)
+
+    def test_clipped_and_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            infl = self._make()
+            _patch_stats(infl, {'total_nobs': 10, 'varb': 10, 'varo': 50, 'omb2': 10,
+                                'vara': 0, 'omaamb': 0, 'amb2': 0})
+            self.assertEqual(infl.adaptive_prior_inflation(self._ctx(0, tmp)), 1.0)
+            _patch_stats(infl, {'total_nobs': 2, 'varb': 1, 'varo': 1, 'omb2': 2,
+                                'vara': 0, 'omaamb': 0, 'amb2': 0})
+            self.assertEqual(infl.adaptive_prior_inflation(self._ctx(0, tmp)), 1.0)
 
 
 class TestMultiplicativePostInflation(unittest.TestCase):
