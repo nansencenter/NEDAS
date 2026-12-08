@@ -12,14 +12,10 @@ NUM_SLOTS = 40
 DART_EPOCH = datetime(1601, 1, 1)
 _f64 = np.ctypeslib.ndpointer(dtype=np.float64, flags='C_CONTIGUOUS')
 _i32 = np.ctypeslib.ndpointer(dtype=np.int32, flags='C_CONTIGUOUS')
+from NEDAS.assim_tools.inflation.DART import inflation_options
+
 _CALLBACK = ctypes.CFUNCTYPE(None)
 _LIB = None  # module level: a CDLL does not pickle
-DEFAULT_INFLATION = {
-    'prior': {'flavor': 0, 'initial': 1.0, 'sd_initial': 0.6, 'damping': 0.9, 'lower_bound': 1.0,
-              'upper_bound': 1e6, 'sd_lower_bound': 0.6, 'sd_max_change': 1.05, 'deterministic': True},
-    'posterior': {'flavor': 0, 'initial': 1.0, 'sd_initial': 0.0, 'damping': 1.0, 'lower_bound': 1.0,
-                  'upper_bound': 1e6, 'sd_lower_bound': 0.0, 'sd_max_change': 1.05, 'deterministic': True},
-}
 
 def default_lib_path() -> str:
     return os.path.join(os.path.dirname(__file__), 'libdartfilter.so')
@@ -66,6 +62,7 @@ class DARTAssimilator(Assimilator):
     See build_dart_filter.sh and nedas_hooks_mod.f90.
     """
     assim_mode = 'batch'   # obs_post is recomputed from the posterior by the scheme
+    runs_dart_inflation = True   # inflation_def type DART goes to DART's namelist
     # from default.yml
     dart_lib: str | None
     filter_kind: str
@@ -90,11 +87,9 @@ class DARTAssimilator(Assimilator):
     distribute_partitions = SerialAssimilator.distribute_partitions
 
     def __init__(self, c: Context):
-        defaults = copy.deepcopy(DEFAULT_INFLATION)
         super().__init__(c)
-        for f in defaults:   # a partial inflation entry in the config keeps the other defaults
-            defaults[f].update((self.inflation or {}).get(f) or {})
-        self.inflation = defaults
+        self.inflation_given = any(((self.inflation or {}).get(f) or {}).get('flavor', 0) for f in ('prior', 'posterior'))
+        self.inflation = inflation_options(self.inflation)   # a partial entry keeps the other defaults
         self.lib_path = self.dart_lib or default_lib_path()
 
     # ---------------------------------------------------------------- checks
@@ -103,7 +98,11 @@ class DARTAssimilator(Assimilator):
         if c.state.info.scalars:
             raise NotImplementedError("DART: scalar state variables are not supported")
         inf = c.inflation_func
-        if inf.post and (getattr(inf, 'adaptive', False) or getattr(inf, 'coef', 1.0) != 1.0):
+        if getattr(inf, 'serial_update', False):    # inflation_def type DART: DART's own namelist entries
+            if self.inflation_given:
+                raise ValueError("DART: inflation in both inflation_def and assimilator_def.inflation")
+            self.inflation = inf.options
+        elif inf.post and (getattr(inf, 'adaptive', False) or getattr(inf, 'coef', 1.0) != 1.0):
             raise NotImplementedError("DART: use assimilator_def.inflation.posterior, not inflation_def "
                                       "(DART inflates inside filter)")
         if self.inflation['prior']['flavor'] != 0:

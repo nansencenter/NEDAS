@@ -9,7 +9,7 @@ registry = {
     'multiplicative': 'MultiplicativeInflation',
     'RTPP': 'RTPPInflation',
     'RTPS': 'RTPSInflation',
-    'spatially_varying': 'SpatiallyVaryingInflation',
+    'DART': 'DARTInflation',
 }
 
 def get_inflation_func(c: Context) -> Inflation:
@@ -54,9 +54,8 @@ def get_inflation_func(c: Context) -> Inflation:
                 kwargs['damping'] = c.config.inflation_def['damping']
             if key == 'multiplicative' and 'post_infl_formula' in c.config.inflation_def:
                 kwargs['post_infl_formula'] = c.config.inflation_def['post_infl_formula']
-            if key == 'spatially_varying':
-                kwargs = {k: c.config.inflation_def[k] for k in
-                          ('initial', 'sd', 'damping', 'lower_bound', 'upper_bound') if k in c.config.inflation_def}
+            if key == 'DART':
+                kwargs = {'options': {f: c.config.inflation_def.get(f) for f in ('prior', 'posterior')}}
             return InflationClass(coef, adaptive, prior, post, timing, **kwargs)
 
     raise RuntimeError("No valid inflation class found, check c.inflation_def")

@@ -119,11 +119,13 @@ class SerialAssimilator(Assimilator):
         Y = np.ascontiguousarray(obs_data['obs_prior'].T)
         Ys = np.ascontiguousarray(obs_data['obs_prior_static'].T)
 
-        # spatially varying adaptive inflation (DART inf_flavor 2): lambda at the local points, and
-        # the obs prior statistics before the loop (and any transform), as DART keeps them
-        inf = c.inflation_func if getattr(getattr(c, 'inflation_func', None), 'spatially_varying', False) else None
+        # DART inflation (inflation_def type DART): its mean and sd at the local points, and the obs
+        # prior statistics before the loop (and any transform), as DART keeps them
+        inf = c.inflation_func if getattr(getattr(c, 'inflation_func', None), 'serial_update', False) else None
+        if inf is not None and not inf.updates(inf.which):
+            inf = None
         if inf is not None:
-            lam = inf.pack(c, par_id, state_data)
+            lam, lam_sd = inf.pack(c, par_id, state_data)
             lam_applied = lam.copy()
             Y_mean, Y_var = Y.mean(axis=1), Y.var(axis=1, ddof=1)
 
@@ -179,11 +181,12 @@ class SerialAssimilator(Assimilator):
                 state_t_dist = np.abs(obs_p['t'] - state_data['t'])
             impact_per_field = obs_p['impact_on_variable'][state_data['var_id']]
             if inf is not None:     # from the correlation before this obs updates the state, as in DART
-                inf.update_local(lam, lam_applied, X, obs_prior, ind, state_h_dist, state_v_dist, state_t_dist,
-                                 obs_p, obs_p['orig_mean'], obs_p['orig_var'],
-                                 c.localization_funcs['horizontal'], c.localization_funcs['vertical'],
+                inf.update_local(lam, lam_sd, lam_applied, X, obs_prior, ind, state_h_dist, state_v_dist, state_t_dist,
+                                 obs_p, c.localization_funcs['horizontal'], c.localization_funcs['vertical'],
                                  c.localization_funcs['temporal'], c.localization_funcs['correlation'],
                                  impact_per_field)
+            if self.inflate_only:   # DART's posterior inflation pass: nothing else changes
+                continue
             update_local_state(X, Xs,
                                     obs_prior, obs_p['prior_static'], obs_incr,
                                     ind, state_h_dist, state_v_dist, state_t_dist,
@@ -205,13 +208,31 @@ class SerialAssimilator(Assimilator):
                                   c.localization_funcs['horizontal'], c.localization_funcs['vertical'], c.localization_funcs['temporal'],
                                   c.localization_funcs['correlation'], obs_impact)
 
-        self.transform_post(c, state_data, obs_data, X, Y)
         if inf is not None:
-            inf.unpack(c, par_id, state_data, lam)
+            inf.unpack(c, par_id, state_data, lam, lam_sd)
+        if self.inflate_only:
+            return
+        self.transform_post(c, state_data, obs_data, X, Y)
         state_data['state_prior'][...] = X.transpose(2, 1, 0)
         obs_data['obs_prior'][...] = Y.T
         c.state.unpack_local_state_data(c, par_id, c.state.state_post, state_data)
         c.obs.unpack_local_obs_data(c, par_id, c.obs.lobs, c.obs.lobs_post, obs_data)
+
+    inflate_only = False
+
+    def inflation_pass(self, c: Context) -> None:
+        """
+        DART's posterior inflation update (filter_assim with inflate_only): the serial loop over the
+        ensemble in c.state.fields_prior and c.obs.obs_prior (the inflated posterior and its obs),
+        updating only the inflation (inflation_def type DART)
+        """
+        self.inflate_only = True
+        try:
+            self.partition_grid(c)
+            self.transpose_to_ensemble_complete(c)
+            self.assimilation_algorithm(c)
+        finally:
+            self.inflate_only = False
 
     def transform_prior(self, c: Context, state_data: dict, obs_data: dict, X: np.ndarray, Y: np.ndarray) -> None:
         """Transform the state X (nloc, nfld, nens) and obs Y (nlobs, nens) priors in place before the loop (QCEF)"""

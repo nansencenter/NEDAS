@@ -32,8 +32,9 @@ class Assimilator(ABC):
             unsupported.append('covariance_def.nens_static > 0')
         if c.covariance.hybrid_perturbation and c.covariance.beta > 0 and not self.supports_hybrid_perturbation:
             unsupported.append('covariance_def.hybrid_perturbation')
-        if getattr(getattr(c, 'inflation_func', None), 'spatially_varying', False) and self.assim_mode != 'serial':
-            unsupported.append('inflation_def spatially_varying (serial assimilators only)')
+        if (getattr(getattr(c, 'inflation_func', None), 'serial_update', False) and self.assim_mode != 'serial'
+                and not getattr(self, 'runs_dart_inflation', False)):
+            unsupported.append('inflation_def type DART (serial assimilators, or assimilator DART)')
         if unsupported:
             raise NotImplementedError(f"{self.__class__.__name__} does not support: {', '.join(unsupported)}")
 
