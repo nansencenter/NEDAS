@@ -182,6 +182,8 @@ covariance_def:
 # covariance inflation technique in assimilation
 inflation_def:
   type: post,multiplicative  # type of inflation (post/prior, multiplicative/RTPP...);
+                             # or DART, with prior/posterior entries as DART's namelist
+                             # (see assim_tools/inflation/DART.py)
                              # 'type'/'coef'/'adaptive' can each also be a per-iteration
                              # dict, e.g. {iter0: 1.0, iter1: 1.2, default: 1.0}
   adaptive: False            # if true, run an adaptive version of the inflation scheme

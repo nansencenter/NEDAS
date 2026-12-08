@@ -11,6 +11,19 @@ DA schemes, or other backward-compatible features land in the next minor release
 
 ## [Unreleased]
 
+### Added
+- `inflation_def: {type: DART, prior: {...}, posterior: {...}}`: DART's state-space inflation
+  (`adaptive_inflate_mod`) with the entries of DART's inflation namelist: flavors 2 (spatially
+  varying, Anderson 2009), 3 (uniform) and 5 (enhanced, inverse gamma, El Gharamti 2018), with
+  damping, bounds and the inflation sd update. As in DART's `filter_main`, the prior inflation
+  is applied before the forward operators and updated with each obs in the serial loop; the
+  posterior inflation is applied after the update and updated by a serial pass over the
+  inflated posterior (`inflate_only`). QCEF inflates in probit space. Batch filters (ETKF, ...)
+  update the inflation by a separate serial pass over the prior before their analysis
+  (correlations from the prior ensemble rather than the progressively updated one). One
+  outer-loop iteration; with the DART assimilator the entries go to DART's namelist
+  (posterior inflation; prior inflation there still needs H(x) of the inflated prior)
+
 ### Fixed
 - Adaptive inflation estimates (adaptive RTPS/RTPP and adaptive multiplicative) compared
   the innovations with the obs error including its tempering factor `err.infl`, so with
