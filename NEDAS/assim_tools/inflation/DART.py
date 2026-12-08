@@ -20,9 +20,12 @@ its obs that changes nothing else (filter_assim with inflate_only). Each cycle s
 the next. For QCEF the ensemble is inflated in probit space, with each variable's distribution fitted
 to the ensemble being inflated, as DART's filter_ensemble_inflate does for QCEFF.
 
+Batch filters (ETKF, ...) get the prior inflation update from a pass of the serial loop over the
+prior and its obs before their analysis (serial.InflationPass): each obs then uses the correlation
+of the prior ensemble, where DART's serial filter uses the ensemble as updated by the obs before.
 With assimilator DART the entries go to DART's namelist, and DART does all of this inside filter.
-Otherwise: serial assimilators, one outer-loop iteration, deterministic inflation. Mean and sd are
-kept in analysis_dir/inflation/{prior,posterior}_{rec_id}.npy.
+One outer-loop iteration, deterministic inflation. Mean and sd are kept in
+analysis_dir/inflation/{prior,posterior}_{rec_id}.npy.
 """
 import copy
 import os
@@ -95,7 +98,18 @@ class DARTInflation(Inflation):
         return np.array([np.full(shape, float(o['initial'])), np.full(shape, float(o['sd_initial']))])
 
     def adaptive_prior_inflation(self, c):
-        """updated in the serial loop (update_local)"""
+        """A serial assimilator updates the prior inflation in its loop (update_local); for a batch
+        filter, a pass of the serial loop over the prior and its obs updates it before the analysis"""
+        if self.updates('prior') and not self.in_dart(c) and c.assimilator.assim_mode != 'serial':
+            self.which = 'prior'
+            c.logger('Prior inflation update')(self._serial_pass)(c)
+
+    @staticmethod
+    def _serial_pass(c):
+        """The assimilator's own serial loop (probit space for QCEF), else the inflation-only one"""
+        from NEDAS.assim_tools.assimilators.serial import SerialAssimilator, InflationPass
+        a = c.assimilator if isinstance(c.assimilator, SerialAssimilator) else InflationPass()
+        a.inflation_pass(c)
 
     def adaptive_post_inflation(self, c):
         """updated by the posterior pass of the serial loop (apply_inflation_once)"""
@@ -190,7 +204,7 @@ class DARTInflation(Inflation):
         c.obs.obs_prior = c.obs.obs_post
         self.which = 'posterior'
         try:
-            c.logger('Posterior inflation update')(c.assimilator.inflation_pass)(c)
+            c.logger('Posterior inflation update')(self._serial_pass)(c)
         finally:
             self.which = 'prior'
             c.obs.obs_prior = obs_prior

@@ -233,6 +233,7 @@ class SerialAssimilator(Assimilator):
             self.assimilation_algorithm(c)
         finally:
             self.inflate_only = False
+            c.obs.lobs_post = {}    # no posterior: a batch analysis after this pass must not transpose it
 
     def transform_prior(self, c: Context, state_data: dict, obs_data: dict, X: np.ndarray, Y: np.ndarray) -> None:
         """Transform the state X (nloc, nfld, nens) and obs Y (nlobs, nens) priors in place before the loop (QCEF)"""
@@ -355,3 +356,22 @@ class BoxBins:
                 ranges.append([i % n for i in range(i0, i1 + 1)])
         parts = [self.bins[ij] for ij in itertools.product(*ranges) if ij in self.bins]
         return np.concatenate(parts) if parts else self.all[:0]
+
+
+class InflationPass(SerialAssimilator):
+    """
+    The serial loop with only the inflation update of inflation_def type DART, for assimilators that
+    run no serial loop of their own (batch filters). Nothing else changes in the pass, so each obs
+    updates the inflation from the correlation of the ensemble before any obs, where DART's serial
+    filter uses the ensemble as updated by the obs before it.
+    """
+    def __init__(self):     # needs no assimilator_def entries
+        pass
+
+    def obs_space_update(self, obs_rec_id, v, obs_p: dict) -> tuple:
+        return obs_p['prior'], 0.0
+
+    def obs_increment(self, *args, **kwargs):
+        pass
+
+    update_local_state = update_local_obs = obs_increment
