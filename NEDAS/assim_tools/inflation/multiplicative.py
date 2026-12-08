@@ -1,10 +1,16 @@
+import os
 from typing import Literal
 import numpy as np
 from NEDAS.core.inflation import Inflation
 
 class MultiplicativeInflation(Inflation):
-    def __init__(self, *args, post_infl_formula: Literal['omaamb', 'omb2_amb2']='omaamb', max_coef: float=2.0, **kwargs):
+    def __init__(self, *args, post_infl_formula: Literal['omaamb', 'omb2_amb2']='omaamb', max_coef: float=2.0,
+                 damping: float=1.0, **kwargs):
         super().__init__(*args, **kwargs)
+        # adaptive prior inflation: the previous cycle's variance factor is damped toward 1 before
+        # it is applied, lam = 1 + damping*(lam - 1), as DART's inf_damping (1.0: no damping)
+        self.damping = damping
+        self.coef_initial = self.coef  # first-cycle value; load_prior_coef() stays idempotent
         # which Desroziers-derived estimator to use for the posterior-inflation ratio:
         # 'omaamb' (default): ratio = <(a-b)(o-a)>/vara -- matches Ying (2019)'s exact formula
         #   (qgmodel_enkf/filter.py, commit f2e1be2): infl=sqrt(max(1,sum(amb*oma)/sum(vara)))
@@ -21,21 +27,52 @@ class MultiplicativeInflation(Inflation):
         self.max_coef = max_coef
 
     def adaptive_prior_inflation(self, c):
-        """compute prior inflate coef by obs-space statistics (Desroziers et al. 2005)"""
+        """Estimate the NEXT cycle's prior coef, lagged as DART's adaptive prior inflation (Anderson 2009):
+        called after the obs priors are computed from the already-inflated prior, so the Desroziers
+        (2005) variance factor of the uninflated prior is coef_applied**2 * (omb2 - varo) / varb.
+        Clipped to [1, max_coef] and stored for load_prior_coef() at the next cycle (NEDAS#33)."""
         c.debug_message = "adaptive prior inflation"
+        self.load_prior_coef(c)  # the coef applied this cycle (this instance may be rebuilt since)
         stats = self.obs_space_stats(c)
-        if stats['total_nobs'] < 3:
+        if stats['total_nobs'] < 3 or stats['varb'] <= 0:
             if c.debug:
-                c.log_event(f"insufficient nobs to establish statistics, setting inflate_coef=1", flag='warning')
-            self.coef = 1.
+                c.log_event("insufficient obs statistics, keeping the applied prior coef", flag='warning')
+            coef = self.coef
+        else:
+            varb = stats['varb'] / stats['total_nobs']
+            varo = stats['varo'] / stats['total_nobs']
+            omb2 = stats['omb2'] / stats['total_nobs']
+            lam = self.coef**2 * max(0.0, omb2 - varo) / varb
+            coef = float(min(self.max_coef, max(1.0, np.sqrt(lam))))
+            c.message = f"varb = {varb}, varo={varo}; omb2 = {omb2}; applied coef = {self.coef}; next coef = {coef}"
+        self.save_prior_coef(c, coef)
+        return coef
+
+    def _prior_coef_file(self, c, time):
+        return os.path.join(c.fs.analysis_dir(time, c.iter), 'prior_inflation_coef.npy')
+
+    def save_prior_coef(self, c, coef):
+        """Keep the estimate in the context (same process) and, offline, in analysis_dir (restarts)"""
+        if not isinstance(getattr(c, '_prior_inflation_coef', None), dict):
+            c._prior_inflation_coef = {}
+        c._prior_inflation_coef[c.time, c.iter] = coef
+        if c.config.io_mode == 'offline' and c.pid == 0:
+            np.save(self._prior_coef_file(c, c.time), coef)
+
+    def load_prior_coef(self, c):
+        """Coef to apply this cycle (adaptive only): the previous cycle's estimate, or the configured
+        coef at the first cycle, damped toward 1 in variance as DART does every cycle"""
+        if not self.adaptive:
             return
-        varb = stats['varb'] / stats['total_nobs']
-        varo = stats['varo'] / stats['total_nobs']
-        omb2 = stats['omb2'] / stats['total_nobs']
-        if c.debug:
-            c.log_event(f"varb = {varb}, varo={varo}; omb2 = {omb2}", flag='stats')
-        self.coef = np.sqrt((omb2 - varo) / varb)
-        c.message = f"varb = {varb}, varo={varo}; omb2 = {omb2}; coef = {self.coef}"
+        coef = self.coef_initial
+        if c.time > c.config.time_start:
+            store = getattr(c, '_prior_inflation_coef', None)
+            if isinstance(store, dict) and (c.prev_time, c.iter) in store:
+                coef = store[c.prev_time, c.iter]
+            elif c.config.io_mode == 'offline' and os.path.exists(self._prior_coef_file(c, c.prev_time)):
+                coef = float(np.load(self._prior_coef_file(c, c.prev_time)))
+        self.coef = float(np.sqrt(max(0.0, 1.0 + self.damping * (coef**2 - 1.0))))
+        c.message = f"prior inflation coef = {self.coef}"
 
     def adaptive_post_inflation(self, c):
         """compute posterior inflate coef by obs-space statistics (Desroziers et al. 2005) """
@@ -125,14 +162,15 @@ class MultiplicativeInflation(Inflation):
         schemes/filter.py::filter() for both flags now instead of just post)."""
         if flag not in ['prior', 'post']:
             raise ValueError(f"Unknown flag {flag}, should be prior or post")
-        if self.adaptive:
-            if flag == 'prior':
-                self.adaptive_prior_inflation(c)
-            else:
-                orig_obs_prior = c.obs.obs_prior
-                c.obs.obs_prior = c._cycle_obs_prior_full
-                self.adaptive_post_inflation(c)
-                c.obs.obs_prior = orig_obs_prior
+        if flag == 'prior':
+            # lagged: the coef estimated at the previous cycle (this cycle's estimate is made in
+            # filter_iter once the obs priors of the inflated state exist, NEDAS#33)
+            self.load_prior_coef(c)
+        elif self.adaptive:
+            orig_obs_prior = c.obs.obs_prior
+            c.obs.obs_prior = c._cycle_obs_prior_full
+            self.adaptive_post_inflation(c)
+            c.obs.obs_prior = orig_obs_prior
         coef = self.coef
         c.log_event(f"{flag} inflation (once, outside outer loop, coef={coef:.4f})")
 

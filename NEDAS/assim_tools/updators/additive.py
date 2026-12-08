@@ -8,9 +8,12 @@ class AdditiveUpdator(Updator):
         Additive updator: just compute the difference between prior and posterior as increments
         """
         self.increment = {}
+        # per-iteration prior inflation keeps the uninflated prior: the increment then includes the
+        # inflation, which reaches the model state (schemes/filter.py::filter_iter)
+        fields_prior = getattr(c.state, 'fields_prior_orig', None) or c.state.fields_prior
         for mem_id, rec_id in c.state.fields_prior.keys():
             rec = c.state.info.fields[rec_id]
-            fld_prior = c.state.fields_prior[mem_id, rec_id]
+            fld_prior = fields_prior[mem_id, rec_id]
             fld_post = c.state.fields_post[mem_id, rec_id]
 
             # misc transform inverse
